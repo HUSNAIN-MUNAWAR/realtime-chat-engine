@@ -1,11 +1,13 @@
 from __future__ import annotations
-import asyncio, json
+import asyncio
+import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 from fastapi import WebSocket
 from redis.asyncio import Redis
 from app.observability.metrics import ACTIVE_ROOMS, ACTIVE_USERS, WS_ACTIVE_CONNECTIONS
+
 
 @dataclass
 class ClientConnection:
@@ -14,6 +16,7 @@ class ClientConnection:
     username: str
     connection_id: str
     rooms: set[str] = field(default_factory=set)
+
 
 class ConnectionManager:
     def __init__(self) -> None:
@@ -61,7 +64,9 @@ class ConnectionManager:
                     self.room_connections.pop(room_id, None)
                 self._set_gauges()
 
-    async def send_to_connection(self, connection_id: str, event: dict[str, Any]) -> bool:
+    async def send_to_connection(
+        self, connection_id: str, event: dict[str, Any]
+    ) -> bool:
         connection = self.connections.get(connection_id)
         if not connection:
             return False
@@ -91,14 +96,18 @@ class ConnectionManager:
         ACTIVE_USERS.set(len(self.user_connections))
         ACTIVE_ROOMS.set(len(self.room_connections))
 
+
 manager = ConnectionManager()
+
 
 async def redis_listener(redis: Redis, stop_event: asyncio.Event) -> None:
     pubsub = redis.pubsub()
     await pubsub.subscribe("chat:events")
     try:
         while not stop_event.is_set():
-            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+            message = await pubsub.get_message(
+                ignore_subscribe_messages=True, timeout=1.0
+            )
             if not message:
                 continue
             try:

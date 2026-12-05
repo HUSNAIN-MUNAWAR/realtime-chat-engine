@@ -1,4 +1,7 @@
-import logging, sys, structlog
+import logging
+import sys
+import structlog
+
 
 def configure_logging() -> None:
     logging.basicConfig(format="%(message)s", stream=sys.stdout, level=logging.INFO)

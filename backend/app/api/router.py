@@ -1,5 +1,15 @@
 from fastapi import APIRouter
-from app.api.routes import admin, auth, health, load_tests, mlops, messages, rooms, users, workspaces
+from app.api.routes import (
+    admin,
+    auth,
+    health,
+    load_tests,
+    mlops,
+    messages,
+    rooms,
+    users,
+    workspaces,
+)
 
 api_router = APIRouter()
 api_router.include_router(health.router, tags=["health"])

@@ -16,6 +16,7 @@ configure_logging()
 stop_event = asyncio.Event()
 listener_task: asyncio.Task | None = None
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global listener_task
@@ -30,11 +31,19 @@ async def lifespan(app: FastAPI):
         listener_task.cancel()
     await close_redis()
 
+
 app = FastAPI(title=settings.app_name, version="1.0.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=settings.backend_cors_origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.backend_cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(api_router, prefix=settings.api_v1_prefix)
 app.include_router(ws_router)
 app.add_route("/metrics", metrics_endpoint, methods=["GET"])
+
 
 @app.get("/health")
 async def root_health():

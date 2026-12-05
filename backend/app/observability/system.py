@@ -1,4 +1,6 @@
-import os, psutil
+import os
+import psutil
+
 
 def system_snapshot() -> dict:
     process = psutil.Process(os.getpid())

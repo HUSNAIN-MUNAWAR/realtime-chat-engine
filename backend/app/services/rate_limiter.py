@@ -1,6 +1,7 @@
 import time
 from redis.asyncio import Redis
 
+
 class RedisRateLimiter:
     def __init__(self, redis: Redis, limit: int, window_seconds: int = 60) -> None:
         self.redis = redis

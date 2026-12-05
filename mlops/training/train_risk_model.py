@@ -1,10 +1,15 @@
 from __future__ import annotations
-import argparse, csv, json, math
+import argparse
+import csv
+import json
+import math
 from collections import Counter, defaultdict
 from pathlib import Path
 
+
 def tokenize(text: str) -> list[str]:
     return [tok.strip(".,!?;:()[]{}\"'").lower() for tok in text.split() if tok.strip()]
+
 
 def train(data_path: Path) -> dict:
     label_docs = Counter()
@@ -25,7 +30,9 @@ def train(data_path: Path) -> dict:
     for label in labels:
         total_tokens = sum(token_counts[label].values())
         denom = total_tokens + vocab_size
-        token_log_probs[label] = {tok: math.log((token_counts[label][tok] + 1) / denom) for tok in vocab}
+        token_log_probs[label] = {
+            tok: math.log((token_counts[label][tok] + 1) / denom) for tok in vocab
+        }
         unknown_log_probs[label] = math.log(1 / denom)
     return {
         "version": "nb-risk-v1",
@@ -33,9 +40,22 @@ def train(data_path: Path) -> dict:
         "priors": priors,
         "token_log_probs": token_log_probs,
         "unknown_log_probs": unknown_log_probs,
-        "risk_keywords": ["spam", "scam", "hate", "attack", "abuse", "kill", "stupid", "fraud", "password", "credit", "urgent money"],
+        "risk_keywords": [
+            "spam",
+            "scam",
+            "hate",
+            "attack",
+            "abuse",
+            "kill",
+            "stupid",
+            "fraud",
+            "password",
+            "credit",
+            "urgent money",
+        ],
         "training_rows": total_docs,
     }
+
 
 def main() -> None:
     parser = argparse.ArgumentParser()
@@ -45,7 +65,13 @@ def main() -> None:
     model = train(args.data)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(model, indent=2), encoding="utf-8")
-    print(json.dumps({"status": "ok", "model_version": model["version"], "out": str(args.out)}, indent=2))
+    print(
+        json.dumps(
+            {"status": "ok", "model_version": model["version"], "out": str(args.out)},
+            indent=2,
+        )
+    )
+
 
 if __name__ == "__main__":
     main()

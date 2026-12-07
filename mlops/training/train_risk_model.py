@@ -31,7 +31,8 @@ def train(data_path: Path) -> dict:
         total_tokens = sum(token_counts[label].values())
         denom = total_tokens + vocab_size
         token_log_probs[label] = {
-            tok: math.log((token_counts[label][tok] + 1) / denom) for tok in vocab
+            tok: math.log((token_counts[label][tok] + 1) / denom)
+            for tok in sorted(vocab)
         }
         unknown_log_probs[label] = math.log(1 / denom)
     return {

@@ -663,6 +663,10 @@ Target pages:
 make test
 ```
 
+### Bounded frontend audit boundary (2026-12-14)
+
+The frontend connection-state/send-control fix was reviewed at source level. The checked-out `frontend/node_modules` is incomplete and does not provide the `next`, `tsc`, `vitest`, or `playwright` executables, so no npm installation, frontend typecheck, test run, dev server, or browser inspection was performed for this audit. No browser evidence or UI score is claimed here.
+
 Backend tests cover:
 
 - Auth flow

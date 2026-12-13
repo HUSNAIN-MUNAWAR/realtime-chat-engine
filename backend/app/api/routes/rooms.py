@@ -3,9 +3,10 @@ from sqlalchemy import and_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_session
-from app.models import DirectConversation, Room, RoomMembership, User
+from app.models import DirectConversation, Room, RoomMembership, User, Workspace
 from app.schemas.chat import DirectConversationCreate, RoomCreate
 from app.security.dependencies import get_current_user
+from app.services.message_service import is_workspace_member
 
 router = APIRouter()
 
@@ -23,6 +24,8 @@ async def list_rooms(
         .order_by(Room.name)
     )
     if workspace_id:
+        if not await is_workspace_member(session, workspace_id, user.id):
+            raise HTTPException(403, "Not a workspace member")
         stmt = stmt.where(Room.workspace_id == workspace_id)
     rooms = (await session.scalars(stmt)).all()
     return [
@@ -42,6 +45,11 @@ async def create_room(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    workspace = await session.get(Workspace, payload.workspace_id)
+    if not workspace:
+        raise HTTPException(404, "Workspace not found")
+    if not await is_workspace_member(session, payload.workspace_id, user.id):
+        raise HTTPException(403, "Not a workspace member")
     room = Room(
         workspace_id=payload.workspace_id,
         name=payload.name,
@@ -85,9 +93,13 @@ async def create_direct(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    if not await is_workspace_member(session, payload.workspace_id, user.id):
+        raise HTTPException(403, "Not a workspace member")
     other = await session.get(User, payload.other_user_id)
     if not other:
         raise HTTPException(404, "User not found")
+    if not await is_workspace_member(session, payload.workspace_id, other.id):
+        raise HTTPException(403, "Other user is not a workspace member")
     a, b = sorted([user.id, other.id])
     existing = await session.scalar(
         select(DirectConversation).where(

@@ -9,6 +9,12 @@ class Message(Base, TimestampMixin):
         UniqueConstraint(
             "sender_id", "client_message_id", name="uq_sender_client_message"
         ),
+        UniqueConstraint(
+            "sender_id",
+            "room_id",
+            "client_message_id",
+            name="uq_sender_room_client_message",
+        ),
         Index("ix_messages_room_created", "room_id", "created_at"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)

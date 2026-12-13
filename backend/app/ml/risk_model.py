@@ -7,43 +7,80 @@ from app.core.config import settings
 from app.observability.metrics import ML_LATENCY, ML_PREDICTIONS
 
 
+class ModelArtifactError(RuntimeError):
+    """Raised when the configured risk model cannot be used safely."""
+
+
 class NaiveBayesRiskScorer:
     def __init__(self, model_path: str | None = None) -> None:
         self.model_path = Path(model_path or settings.risk_model_path)
         self.model = self._load_model()
+        self.loaded_from_artifact = True
 
     def _load_model(self) -> dict:
-        if self.model_path.exists():
-            try:
-                model = json.loads(self.model_path.read_text(encoding="utf-8"))
-                if model:
-                    return model
-            except Exception:
-                pass
-        return {
-            "version": "fallback-rules-v0",
-            "labels": ["clean", "risky"],
-            "priors": {"clean": 0.5, "risky": 0.5},
-            "token_log_probs": {"clean": {}, "risky": {}},
-            "unknown_log_probs": {"clean": math.log(1e-5), "risky": math.log(1e-5)},
-            "risk_keywords": [
-                "spam",
-                "scam",
-                "hate",
-                "attack",
-                "abuse",
-                "kill",
-                "stupid",
-                "fraud",
-                "password",
-                "credit card",
-                "urgent money",
-            ],
+        if not self.model_path.is_file():
+            raise ModelArtifactError(
+                f"Risk model artifact is missing: {self.model_path}"
+            )
+        try:
+            model = json.loads(self.model_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise ModelArtifactError(
+                f"Risk model artifact is unreadable or corrupt: {self.model_path}"
+            ) from exc
+        if not isinstance(model, dict):
+            raise ModelArtifactError("Risk model artifact must contain a JSON object")
+        required = {
+            "version",
+            "labels",
+            "priors",
+            "token_log_probs",
+            "unknown_log_probs",
+            "risk_keywords",
         }
+        if not required.issubset(model) or not isinstance(model["version"], str):
+            raise ModelArtifactError(
+                "Risk model artifact is missing its required classifier fields"
+            )
+        labels = model["labels"]
+        if (
+            not model["version"].strip()
+            or not isinstance(labels, list)
+            or any(not isinstance(label, str) for label in labels)
+            or not {"clean", "risky"}.issubset(labels)
+        ):
+            raise ModelArtifactError(
+                "Risk model artifact must define clean and risky labels"
+            )
+        if not isinstance(model["risk_keywords"], list) or any(
+            not isinstance(keyword, str) for keyword in model["risk_keywords"]
+        ):
+            raise ModelArtifactError("Risk model artifact has invalid field types")
+        for field in ("priors", "token_log_probs", "unknown_log_probs"):
+            if not isinstance(model[field], dict):
+                raise ModelArtifactError("Risk model artifact has invalid field types")
+        for label in labels:
+            if not isinstance(model["priors"].get(label), (int, float)):
+                raise ModelArtifactError(
+                    "Risk model artifact has invalid probabilities"
+                )
+            token_probs = model["token_log_probs"].get(label)
+            if not isinstance(token_probs, dict) or any(
+                not isinstance(probability, (int, float))
+                for probability in token_probs.values()
+            ):
+                raise ModelArtifactError(
+                    "Risk model artifact has invalid token probabilities"
+                )
+            if not isinstance(model["unknown_log_probs"].get(label), (int, float)):
+                raise ModelArtifactError(
+                    "Risk model artifact has invalid unknown probabilities"
+                )
+        return model
 
     @property
     def version(self) -> str:
-        return self.model.get("version", "unknown")
+        return self.model["version"]
 
     def predict(self, text: str) -> dict:
         start = time.perf_counter()

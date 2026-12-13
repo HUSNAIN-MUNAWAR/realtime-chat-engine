@@ -23,3 +23,18 @@ def decode_token(token: str) -> dict | None:
         )
     except JWTError:
         return None
+
+
+def token_subject(payload: dict | None) -> str | None:
+    """Return a usable user id from a decoded token payload.
+
+    JWT verification only proves that the payload was signed.  It does not
+    guarantee that the application-specific ``sub`` claim is present or has
+    the type expected by the database lookup.
+    """
+    if not isinstance(payload, dict):
+        return None
+    subject = payload.get("sub")
+    if not isinstance(subject, str) or not subject.strip():
+        return None
+    return subject

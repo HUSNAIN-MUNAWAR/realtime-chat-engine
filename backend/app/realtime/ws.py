@@ -6,9 +6,10 @@ from uuid import uuid4
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from redis.asyncio import Redis
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
-from app.ml.risk_model import risk_scorer
+from app.ml.risk_model import ModelArtifactError, risk_scorer
 from app.models import PresenceSession, User
 from app.observability.metrics import (
     MESSAGE_LATENCY,
@@ -21,12 +22,14 @@ from app.observability.metrics import (
 )
 from app.realtime.manager import ClientConnection, manager
 from app.realtime.protocol import ClientEvent
-from app.security.jwt import decode_token
+from app.security.jwt import decode_token, token_subject
 from app.services.message_service import (
+    MessageScopeError,
     add_delivery_receipt,
     add_read_receipt,
     create_message,
     get_message_by_client_id,
+    get_message_by_client_id_any_room,
     is_member,
     is_room_message,
     message_to_event,
@@ -56,10 +59,12 @@ async def authenticate_ws(token: str | None) -> User | None:
     if not token:
         return None
     payload = decode_token(token)
-    if not payload:
+    subject = token_subject(payload)
+    if subject is None:
         return None
     async with AsyncSessionLocal() as session:
-        return await session.get(User, payload["sub"])
+        user = await session.get(User, subject)
+        return user if user and user.is_active else None
 
 
 @router.websocket("/ws")
@@ -165,6 +170,16 @@ async def handle_event(
     if event.type == "room.leave":
         room_id = event.payload.get("room_id")
         if room_id:
+            async with AsyncSessionLocal() as session:
+                if not await is_member(session, room_id, user.id):
+                    await websocket.send_json(
+                        {
+                            "type": "error.validation",
+                            "request_id": event.request_id,
+                            "payload": {"detail": "You are not a room member"},
+                        }
+                    )
+                    return
             await manager.leave_room(connection_id, room_id)
         await websocket.send_json(
             {
@@ -177,18 +192,36 @@ async def handle_event(
 
     if event.type in {"typing.start", "typing.stop"}:
         room_id = event.payload.get("room_id")
-        if room_id:
-            await publish_event(
-                {"type": "room", "room_id": room_id},
+        if not room_id:
+            await websocket.send_json(
                 {
-                    "type": event.type,
-                    "payload": {
-                        "room_id": room_id,
-                        "user_id": user.id,
-                        "username": user.username,
-                    },
-                },
+                    "type": "error.validation",
+                    "request_id": event.request_id,
+                    "payload": {"detail": "room_id required"},
+                }
             )
+            return
+        async with AsyncSessionLocal() as session:
+            if not await is_member(session, room_id, user.id):
+                await websocket.send_json(
+                    {
+                        "type": "error.validation",
+                        "request_id": event.request_id,
+                        "payload": {"detail": "You are not a room member"},
+                    }
+                )
+                return
+        await publish_event(
+            {"type": "room", "room_id": room_id},
+            {
+                "type": event.type,
+                "payload": {
+                    "room_id": room_id,
+                    "user_id": user.id,
+                    "username": user.username,
+                },
+            },
+        )
         return
 
     if event.type == "presence.heartbeat":
@@ -279,14 +312,34 @@ async def handle_event(
             return
         room_id = event.payload.get("room_id")
         content = str(event.payload.get("content", "")).strip()
-        client_message_id = event.payload.get("client_message_id") or str(uuid4())
+        raw_client_message_id = event.payload.get("client_message_id")
+        client_message_id = raw_client_message_id or str(uuid4())
         parent_id = event.payload.get("parent_message_id")
-        if not room_id or not content:
+        if (
+            not room_id
+            or not content
+            or not isinstance(client_message_id, str)
+            or not client_message_id.strip()
+            or len(client_message_id) > 80
+        ):
             await websocket.send_json(
                 {
                     "type": "error.validation",
                     "request_id": event.request_id,
-                    "payload": {"detail": "room_id and content required"},
+                    "payload": {
+                        "detail": "room_id, content, and a valid client_message_id are required"
+                    },
+                }
+            )
+            return
+        if event.type == "thread.reply" and not parent_id:
+            await websocket.send_json(
+                {
+                    "type": "error.validation",
+                    "request_id": event.request_id,
+                    "payload": {
+                        "detail": "parent_message_id required for thread.reply"
+                    },
                 }
             )
             return
@@ -310,20 +363,83 @@ async def handle_event(
                 )
                 return
             existing = await get_message_by_client_id(
-                session, user.id, client_message_id
+                session, user.id, room_id, client_message_id
             )
             if existing:
                 message = existing
             else:
-                message = await create_message(
-                    session,
-                    room_id,
-                    user.id,
-                    client_message_id,
-                    content,
-                    parent_id,
-                    risk_scorer.predict(content),
+                collision = await get_message_by_client_id_any_room(
+                    session, user.id, client_message_id
                 )
+                if collision:
+                    await websocket.send_json(
+                        {
+                            "type": "error.validation",
+                            "request_id": event.request_id,
+                            "payload": {
+                                "detail": "client_message_id already used in another room"
+                            },
+                        }
+                    )
+                    return
+                if parent_id and not await is_room_message(session, parent_id, room_id):
+                    await websocket.send_json(
+                        {
+                            "type": "error.validation",
+                            "request_id": event.request_id,
+                            "payload": {
+                                "detail": "Thread parent does not belong to the requested room"
+                            },
+                        }
+                    )
+                    return
+                try:
+                    message = await create_message(
+                        session,
+                        room_id,
+                        user.id,
+                        client_message_id,
+                        content,
+                        parent_id,
+                        risk_scorer.predict(content),
+                    )
+                except MessageScopeError as exc:
+                    await websocket.send_json(
+                        {
+                            "type": "error.validation",
+                            "request_id": event.request_id,
+                            "payload": {"detail": str(exc)},
+                        }
+                    )
+                    return
+                except IntegrityError:
+                    await session.rollback()
+                    collision = await get_message_by_client_id_any_room(
+                        session, user.id, client_message_id
+                    )
+                    await websocket.send_json(
+                        {
+                            "type": "error.validation",
+                            "request_id": event.request_id,
+                            "payload": {
+                                "detail": (
+                                    "client_message_id already used in another room"
+                                    if collision
+                                    else "Message could not be persisted"
+                                )
+                            },
+                        }
+                    )
+                    return
+                except ModelArtifactError as exc:
+                    await websocket.send_json(
+                        {
+                            "type": "error.model_unavailable",
+                            "request_id": event.request_id,
+                            "payload": {"detail": str(exc)},
+                        }
+                    )
+                    return
         await websocket.send_json(
             {
                 "type": "message.ack",

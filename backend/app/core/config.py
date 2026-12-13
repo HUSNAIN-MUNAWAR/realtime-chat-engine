@@ -1,6 +1,16 @@
 from functools import lru_cache
+from pathlib import Path
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+DEFAULT_RISK_MODEL_PATH = str(
+    Path(__file__).resolve().parents[3]
+    / "mlops"
+    / "models"
+    / "current"
+    / "risk_model.json"
+)
 
 
 class Settings(BaseSettings):
@@ -25,7 +35,7 @@ class Settings(BaseSettings):
     max_message_bytes: int = 4096
     message_rate_limit_per_minute: int = 120
     presence_ttl_seconds: int = 45
-    risk_model_path: str = "/app/mlops/models/current/risk_model.json"
+    risk_model_path: str = DEFAULT_RISK_MODEL_PATH
 
     @field_validator("backend_cors_origins")
     @classmethod

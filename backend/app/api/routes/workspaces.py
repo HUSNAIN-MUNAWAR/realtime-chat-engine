@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_session
 from app.models import Room, RoomMembership, User, Workspace
@@ -14,7 +14,16 @@ async def list_workspaces(
     session: AsyncSession = Depends(get_session), user: User = Depends(get_current_user)
 ):
     rows = (
-        await session.scalars(select(Workspace).order_by(Workspace.created_at))
+        await session.scalars(
+            select(Workspace)
+            .outerjoin(Room, Room.workspace_id == Workspace.id)
+            .outerjoin(RoomMembership, RoomMembership.room_id == Room.id)
+            .where(
+                or_(Workspace.owner_id == user.id, RoomMembership.user_id == user.id)
+            )
+            .distinct()
+            .order_by(Workspace.created_at)
+        )
     ).all()
     return [
         {"id": w.id, "name": w.name, "slug": w.slug, "owner_id": w.owner_id}

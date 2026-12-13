@@ -1,4 +1,4 @@
-from sqlalchemy import Select, desc, func, select
+from sqlalchemy import Select, desc, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
@@ -6,8 +6,14 @@ from app.models import (
     MessageDeliveryReceipt,
     MessageReadReceipt,
     MessageRiskScore,
+    Room,
     RoomMembership,
+    Workspace,
 )
+
+
+class MessageScopeError(ValueError):
+    """Raised when a message reference crosses a room boundary."""
 
 
 async def is_member(session: AsyncSession, room_id: str, user_id: str) -> bool:
@@ -20,14 +26,54 @@ async def is_member(session: AsyncSession, room_id: str, user_id: str) -> bool:
     )
 
 
+async def is_workspace_member(
+    session: AsyncSession, workspace_id: str, user_id: str
+) -> bool:
+    """Check workspace ownership or membership in one of its rooms."""
+    return bool(
+        await session.scalar(
+            select(Workspace.id)
+            .outerjoin(Room, Room.workspace_id == Workspace.id)
+            .outerjoin(RoomMembership, RoomMembership.room_id == Room.id)
+            .where(
+                Workspace.id == workspace_id,
+                or_(Workspace.owner_id == user_id, RoomMembership.user_id == user_id),
+            )
+            .limit(1)
+        )
+    )
+
+
 async def get_message_by_client_id(
+    session: AsyncSession, sender_id: str, room_id: str, client_message_id: str
+) -> Message | None:
+    """Find an idempotent message only inside the requested user/room scope."""
+    return await session.scalar(
+        select(Message).where(
+            Message.sender_id == sender_id,
+            Message.room_id == room_id,
+            Message.client_message_id == client_message_id,
+        )
+    )
+
+
+async def get_message_by_client_id_any_room(
     session: AsyncSession, sender_id: str, client_message_id: str
 ) -> Message | None:
+    """Find a key collision in another room so it can be rejected explicitly."""
     return await session.scalar(
         select(Message).where(
             Message.sender_id == sender_id,
             Message.client_message_id == client_message_id,
         )
+    )
+
+
+async def get_message_in_room(
+    session: AsyncSession, message_id: str, room_id: str
+) -> Message | None:
+    return await session.scalar(
+        select(Message).where(Message.id == message_id, Message.room_id == room_id)
     )
 
 
@@ -51,6 +97,10 @@ async def create_message(
     parent_message_id: str | None,
     risk: dict,
 ) -> Message:
+    if parent_message_id and not await is_room_message(
+        session, parent_message_id, room_id
+    ):
+        raise MessageScopeError("Thread parent does not belong to the requested room")
     message = Message(
         room_id=room_id,
         sender_id=sender_id,

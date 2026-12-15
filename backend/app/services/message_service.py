@@ -1,4 +1,4 @@
-from sqlalchemy import Select, desc, func, or_, select
+from sqlalchemy import Select, and_, desc, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
@@ -166,16 +166,22 @@ def message_to_event(message: Message, sender_username: str | None = None) -> di
 async def list_messages(
     session: AsyncSession, room_id: str, limit: int = 50, before: str | None = None
 ) -> tuple[list[Message], str | None]:
-    stmt: Select = (
-        select(Message)
-        .where(Message.room_id == room_id)
-        .order_by(desc(Message.created_at))
-        .limit(limit + 1)
-    )
+    stmt: Select = select(Message).where(Message.room_id == room_id)
     if before:
-        cursor = await session.get(Message, before)
+        cursor = await session.scalar(
+            select(Message).where(Message.id == before, Message.room_id == room_id)
+        )
         if cursor:
-            stmt = stmt.where(Message.created_at < cursor.created_at)
+            stmt = stmt.where(
+                or_(
+                    Message.created_at < cursor.created_at,
+                    and_(
+                        Message.created_at == cursor.created_at,
+                        Message.id < cursor.id,
+                    ),
+                )
+            )
+    stmt = stmt.order_by(desc(Message.created_at), desc(Message.id)).limit(limit + 1)
     rows = list((await session.scalars(stmt)).all())
     next_cursor = rows[-1].id if len(rows) > limit else None
     return list(reversed(rows[:limit])), next_cursor

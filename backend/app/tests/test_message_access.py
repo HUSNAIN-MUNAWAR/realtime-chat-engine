@@ -86,3 +86,24 @@ async def test_history_ignores_cursor_from_another_room():
         )
     )
     assert "messages.room_id = 'room-1'" in cursor_sql
+
+
+@pytest.mark.asyncio
+async def test_history_cursor_points_to_oldest_returned_message():
+    session = PagingSession(
+        SimpleNamespace(
+            id="cursor-id", created_at=datetime(2026, 12, 15, tzinfo=timezone.utc)
+        ),
+        [
+            SimpleNamespace(id="newest"),
+            SimpleNamespace(id="oldest-returned"),
+            SimpleNamespace(id="lookahead"),
+        ],
+    )
+
+    messages, next_cursor = await list_messages(
+        session, "room-1", limit=2, before="cursor-id"
+    )
+
+    assert [message.id for message in messages] == ["oldest-returned", "newest"]
+    assert next_cursor == "oldest-returned"

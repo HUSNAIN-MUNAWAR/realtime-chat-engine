@@ -183,7 +183,7 @@ async def list_messages(
             )
     stmt = stmt.order_by(desc(Message.created_at), desc(Message.id)).limit(limit + 1)
     rows = list((await session.scalars(stmt)).all())
-    next_cursor = rows[-1].id if len(rows) > limit else None
+    next_cursor = rows[limit - 1].id if len(rows) > limit else None
     return list(reversed(rows[:limit])), next_cursor
 
 

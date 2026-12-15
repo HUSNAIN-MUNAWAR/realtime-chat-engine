@@ -90,16 +90,20 @@ async def websocket_endpoint(websocket: WebSocket, token: str | None = None):
         if redis_client
         else None
     )
-    await websocket.send_json(
-        {
-            "type": "connection.init",
-            "payload": {
-                "connection_id": connection_id,
-                "user": {"id": user.id, "username": user.username, "role": user.role},
-            },
-        }
-    )
     try:
+        await websocket.send_json(
+            {
+                "type": "connection.init",
+                "payload": {
+                    "connection_id": connection_id,
+                    "user": {
+                        "id": user.id,
+                        "username": user.username,
+                        "role": user.role,
+                    },
+                },
+            }
+        )
         await update_presence(user.id, connection_id, "online")
         async for raw in websocket.iter_text():
             if len(raw.encode("utf-8")) > settings.max_message_bytes + 2048:

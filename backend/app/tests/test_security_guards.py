@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.ml.risk_model import ModelArtifactError, NaiveBayesRiskScorer
+from app.realtime.manager import ConnectionManager
 from app.realtime import ws
 from app.realtime.protocol import ClientEvent
 from app.services.message_service import MessageScopeError, create_message
@@ -34,6 +35,14 @@ class FakeWebSocket:
         self.messages.append(message)
 
 
+class FailingWebSocket:
+    async def accept(self):
+        return None
+
+    async def send_json(self, _message):
+        raise ws.WebSocketDisconnect()
+
+
 def test_token_subject_rejects_missing_and_non_string_subjects():
     assert token_subject(None) is None
     assert token_subject({}) is None
@@ -55,6 +64,30 @@ async def test_websocket_auth_rejects_invalid_and_inactive_users(monkeypatch):
     active = SimpleNamespace(id="user-1", is_active=True)
     monkeypatch.setattr(ws, "AsyncSessionLocal", lambda: SessionContext(active))
     assert await ws.authenticate_ws("token") is active
+
+
+@pytest.mark.asyncio
+async def test_websocket_initial_send_failure_cleans_up_connection(monkeypatch):
+    local_manager = ConnectionManager()
+    user = SimpleNamespace(id="user-1", username="alice", role="user")
+
+    async def authenticate(_token):
+        return user
+
+    async def no_presence_update(*_args):
+        return None
+
+    async def no_publish(*_args):
+        return None
+
+    monkeypatch.setattr(ws, "manager", local_manager)
+    monkeypatch.setattr(ws, "authenticate_ws", authenticate)
+    monkeypatch.setattr(ws, "update_presence", no_presence_update)
+    monkeypatch.setattr(ws, "publish_event", no_publish)
+
+    await ws.websocket_endpoint(FailingWebSocket(), token="token")
+
+    assert local_manager.connections == {}
 
 
 @pytest.mark.asyncio

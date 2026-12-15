@@ -5,6 +5,7 @@ from prometheus_client import (
     generate_latest,
     CONTENT_TYPE_LATEST,
 )
+from starlette.requests import Request
 from starlette.responses import Response
 
 WS_CONNECTIONS_TOTAL = Counter(
@@ -40,5 +41,5 @@ RATE_LIMIT_EVENTS = Counter("chat_rate_limit_events_total", "Rate-limit events")
 WS_ERRORS = Counter("chat_ws_errors_total", "WebSocket error events", ["type"])
 
 
-def metrics_endpoint() -> Response:
+def metrics_endpoint(_request: Request) -> Response:
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
